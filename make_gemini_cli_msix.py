@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Assemble 32-bit (x86) and 64-bit (x64) MSIX packages for CLIenv (Store ID: 9NBNTWPZQF7R)."""
+"""make_gemini_cli_msix.py - Generate MSIX layouts for CLIenv (Store ID: 9NBNTWPZQF7R) for x86 and x64."""
 import os
-import zipfile
 import pathlib
-import sys
 import struct
 import zlib
 
@@ -29,7 +27,7 @@ def png(path, w, h):
             + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
     open(path, "wb").write(data)
 
-def create_msix(arch="x64"):
+def create_layout(arch="x64"):
     layout_dir = pathlib.Path(f"cli_env_layout_{arch}")
     layout_dir.mkdir(parents=True, exist_ok=True)
     assets_dir = layout_dir / "Assets"
@@ -94,20 +92,11 @@ cmd.exe /k
 </Types>
 """
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
+    print(f"Successfully generated layout for {arch} in {layout_dir}")
 
-    # 5. Pack into MSIX
-    output_path = f"CLIenv_{arch}.msix"
-    out_file = pathlib.Path(output_path)
-    with zipfile.ZipFile(out_file, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in layout_dir.rglob("*"):
-            if p.is_file():
-                zf.write(p, p.relative_to(layout_dir))
-
-    print(f"Successfully generated {out_file} ({out_file.stat().st_size} bytes)")
-
-def build_all():
-    create_msix("x86")
-    create_msix("x64")
+def main():
+    create_layout("x86")
+    create_layout("x64")
 
 if __name__ == "__main__":
-    build_all()
+    main()
