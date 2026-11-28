@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts and pack MSIX for CLIenv (Store ID: 9NBNTWPZQF7R) using Windows SDK makeappx.exe."""
+"""make_gemini_cli_msix.py - Generate layouts and pack MSIX for CLIenv (Store ID: 9NBNTWPZQF7R) prioritizing 64-bit (x64)."""
 import os
 import pathlib
 import struct
@@ -44,7 +44,7 @@ def create_layout(arch="x64"):
     # 2. Write launcher batch script
     launcher_bat = f"""@echo off
 TITLE CLIenv — Gemini CLI Environment ({arch}) [Store ID: 9NBNTWPZQF7R]
-echo Starting CLIenv ({arch})...
+echo Starting CLIenv ({arch} - Primary 64-bit Architecture)...
 echo Workspace: %CD%
 cmd.exe /k
 """
@@ -58,7 +58,7 @@ cmd.exe /k
          IgnorableNamespaces="uap rescap">
   <Identity Name="KaiOlafKetelhut.CLIenv" Publisher="CN=88544420-228E-4D31-8839-1D4CADF99C43" Version="1.0.0.0" ProcessorArchitecture="{arch}" />
   <Properties>
-    <DisplayName>CLIenv — Gemini CLI</DisplayName>
+    <DisplayName>CLIenv — Gemini CLI {('(x64 Primary)' if arch=='x64' else '')}</DisplayName>
     <PublisherDisplayName>Kai Olaf Ketelhut</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -71,8 +71,8 @@ cmd.exe /k
   <Applications>
     <Application Id="CLIenvApp" Executable="cli.bat" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="CLIenv — Gemini CLI"
-        Description="Interactive CLI Environment and Development Console (Store ID: 9NBNTWPZQF7R)"
+        DisplayName="CLIenv — Gemini CLI {('(x64 Primary)' if arch=='x64' else '')}"
+        Description="Interactive CLI Environment and Development Console (Store ID: 9NBNTWPZQF7R) - {arch.upper()}"
         BackgroundColor="#090d16"
         Square150x150Logo="Assets\\Square150x150Logo.png"
         Square44x44Logo="Assets\\Square44x44Logo.png" />
@@ -105,7 +105,6 @@ def find_makeappx():
     for pat in patterns:
         matches = glob.glob(pat)
         if matches:
-            # Sort to get the latest version
             matches.sort()
             return matches[-1]
     return None
@@ -113,11 +112,12 @@ def find_makeappx():
 def pack_msix():
     makeappx = find_makeappx()
     if not makeappx:
-        print("Warning: makeappx.exe not found on this system. Skipping packaging (layouts generated successfully).")
+        print("Warning: makeappx.exe not found on this system. Skipping packaging.")
         return False
 
     print(f"Found makeappx.exe: {makeappx}")
-    for arch in ("x86", "x64"):
+    # Prioritize x64 first, then x86
+    for arch in ("x64", "x86"):
         layout_dir = f"cli_env_layout_{arch}"
         output_msix = f"CLIenv_{arch}.msix"
         if os.path.exists(output_msix):
@@ -128,12 +128,12 @@ def pack_msix():
         if res.returncode != 0:
             print(f"Error: Failed to pack {output_msix}")
             sys.exit(res.returncode)
-        print(f"Successfully packed {output_msix}")
+        print(f"Successfully packed {output_msix} (Prioritized)")
     return True
 
 def main():
-    create_layout("x86")
     create_layout("x64")
+    create_layout("x86")
     if "--pack" in sys.argv or os.name == "nt":
         pack_msix()
 
