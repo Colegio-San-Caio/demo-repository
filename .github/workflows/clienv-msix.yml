@@ -19,28 +19,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Generate MSIX Layouts
+      - name: Build & Pack MSIX with Python and Windows SDK makeappx
         run: |
-          python make_gemini_cli_msix.py
-
-      - name: Pack MSIX with Windows SDK makeappx.exe
-        shell: pwsh
-        run: |
-          $mk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
-          if (-not $mk) {
-            $mk = Get-ChildItem "C:\Program Files\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
-          }
-          if (-not $mk) {
-            Write-Error "makeappx.exe not found!"
-            exit 1
-          }
-          Write-Host "Using makeappx: $($mk.FullName)"
-          
-          Write-Host "Packing CLIenv_x86.msix..."
-          & $mk.FullName pack /d cli_env_layout_x86 /p CLIenv_x86.msix /o
-          
-          Write-Host "Packing CLIenv_x64.msix..."
-          & $mk.FullName pack /d cli_env_layout_x64 /p CLIenv_x64.msix /o
+          python make_gemini_cli_msix.py --pack
 
       - name: Verify generated MSIX packages
         shell: pwsh

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate MSIX layouts for CLIenv (Store ID: 9NBNTWPZQF7R) for x86 and x64."""
+"""make_gemini_cli_msix.py - Generate layouts and pack MSIX for CLIenv (Store ID: 9NBNTWPZQF7R) using Windows SDK makeappx.exe."""
 import os
 import pathlib
 import struct
 import zlib
+import subprocess
+import glob
+import sys
 
 CODE = "CLIenv9NBNTWPZQF7R"
 
@@ -94,9 +97,45 @@ cmd.exe /k
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
     print(f"Successfully generated layout for {arch} in {layout_dir}")
 
+def find_makeappx():
+    patterns = [
+        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe",
+        r"C:\Program Files\Windows Kits\10\bin\*\x64\makeappx.exe",
+    ]
+    for pat in patterns:
+        matches = glob.glob(pat)
+        if matches:
+            # Sort to get the latest version
+            matches.sort()
+            return matches[-1]
+    return None
+
+def pack_msix():
+    makeappx = find_makeappx()
+    if not makeappx:
+        print("Warning: makeappx.exe not found on this system. Skipping packaging (layouts generated successfully).")
+        return False
+
+    print(f"Found makeappx.exe: {makeappx}")
+    for arch in ("x86", "x64"):
+        layout_dir = f"cli_env_layout_{arch}"
+        output_msix = f"CLIenv_{arch}.msix"
+        if os.path.exists(output_msix):
+            os.remove(output_msix)
+        cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
+        print(f"Running: {' '.join(cmd)}")
+        res = subprocess.run(cmd)
+        if res.returncode != 0:
+            print(f"Error: Failed to pack {output_msix}")
+            sys.exit(res.returncode)
+        print(f"Successfully packed {output_msix}")
+    return True
+
 def main():
     create_layout("x86")
     create_layout("x64")
+    if "--pack" in sys.argv or os.name == "nt":
+        pack_msix()
 
 if __name__ == "__main__":
     main()
