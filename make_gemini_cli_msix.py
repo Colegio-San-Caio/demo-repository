@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) with AppxBlockMap.xml (excluding root _rels/.rels to avoid 0x80080202), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
+"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) using Windows SDK makeappx.exe when available (or Python fallback), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
 import os
 import pathlib
 import struct
@@ -109,6 +109,19 @@ cmd.exe /k
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
     print(f"Successfully generated layout for {arch}")
 
+def find_makeappx():
+    patterns = [
+        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe",
+        r"C:\Program Files\Windows Kits\10\bin\*\x64\makeappx.exe",
+        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x86\makeappx.exe",
+    ]
+    for pat in patterns:
+        matches = glob.glob(pat)
+        if matches:
+            matches.sort()
+            return matches[-1]
+    return None
+
 def generate_blockmap(layout_dir):
     p_dir = pathlib.Path(layout_dir)
     block_map_lines = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
@@ -143,20 +156,32 @@ def generate_blockmap(layout_dir):
     return files_to_pack, "\n".join(block_map_lines)
 
 def pack_msix():
+    makeappx = find_makeappx()
     for arch in ("x64", "x86"):
         layout_dir = f"cli_env_layout_{arch}"
         output_msix = f"CLIenv_{arch}.msix"
         if os.path.exists(output_msix):
             os.remove(output_msix)
             
-        files_to_pack, block_map_xml = generate_blockmap(layout_dir)
-        
-        print(f"Packing Partner Center compliant {output_msix} (excluding root _rels)...")
-        with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
-            for file_path, rel_path, data in files_to_pack:
-                zf.writestr(rel_path, data)
-            zf.writestr("AppxBlockMap.xml", block_map_xml)
-        print(f"Successfully packed {output_msix} (Valid Appx Package format)")
+        success = False
+        if makeappx:
+            cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
+            print(f"Running Windows SDK makeappx: {' '.join(cmd)}")
+            res = subprocess.run(cmd)
+            if res.returncode == 0:
+                print(f"Successfully packed {output_msix} using Windows SDK makeappx.exe")
+                success = True
+            else:
+                print(f"Warning: makeappx returned exit code {res.returncode}, falling back to Python packer.")
+
+        if not success:
+            files_to_pack, block_map_xml = generate_blockmap(layout_dir)
+            print(f"Packing Partner Center compliant {output_msix} via Python fallback...")
+            with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
+                for file_path, rel_path, data in files_to_pack:
+                    zf.writestr(rel_path, data)
+                zf.writestr("AppxBlockMap.xml", block_map_xml)
+            print(f"Successfully packed {output_msix}")
 
     build_msix_bundle()
     build_bootbox_runner()
