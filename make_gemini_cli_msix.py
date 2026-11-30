@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) using Windows SDK makeappx.exe when available (or Python fallback), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
+"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) using Windows SDK makeappx.exe, build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
 import os
 import pathlib
 import struct
@@ -8,8 +8,7 @@ import subprocess
 import glob
 import sys
 import zipfile
-import hashlib
-import base64
+import shutil
 
 CODE = "CLIenv9NBNTWPZQF7R"
 
@@ -101,6 +100,7 @@ cmd.exe /k
     # 4. Write [Content_Types].xml
     content_types = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="bat" ContentType="text/plain"/>
@@ -110,78 +110,51 @@ cmd.exe /k
     print(f"Successfully generated layout for {arch}")
 
 def find_makeappx():
-    patterns = [
-        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe",
-        r"C:\Program Files\Windows Kits\10\bin\*\x64\makeappx.exe",
-        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x86\makeappx.exe",
-    ]
-    for pat in patterns:
-        matches = glob.glob(pat)
+    # 1. Check if makeappx is in PATH
+    sw = shutil.which("makeappx")
+    if sw:
+        return sw
+        
+    # 2. Check Windows Kits paths
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+    
+    bases = [program_files_x86, program_files]
+    for base in bases:
+        pattern = os.path.join(base, "Windows Kits", "10", "bin", "*", "x64", "makeappx.exe")
+        matches = glob.glob(pattern)
         if matches:
             matches.sort()
             return matches[-1]
+            
+        pattern_x86 = os.path.join(base, "Windows Kits", "10", "bin", "*", "x86", "makeappx.exe")
+        matches_x86 = glob.glob(pattern_x86)
+        if matches_x86:
+            matches_x86.sort()
+            return matches_x86[-1]
+            
     return None
-
-def generate_blockmap(layout_dir):
-    p_dir = pathlib.Path(layout_dir)
-    block_map_lines = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
-                       '<BlockMap xmlns="http://schemas.microsoft.com/appx/2010/blockmap" HashMethod="http://www.w3.org/2001/04/xmlenc#sha256">']
-    
-    files_to_pack = []
-    for file_path in sorted(p_dir.rglob("*")):
-        if file_path.is_file():
-            rel_path = file_path.relative_to(p_dir).as_posix()
-            data = file_path.read_bytes()
-            size = len(data)
-            files_to_pack.append((file_path, rel_path, data))
-            
-            block_lines = []
-            chunk_size = 65536
-            if size == 0:
-                h = hashlib.sha256(b"").digest()
-                b64 = base64.b64encode(h).decode("utf-8")
-                block_lines.append(f'    <Block Hash="{b64}"/>')
-            else:
-                for i in range(0, size, chunk_size):
-                    chunk = data[i:i+chunk_size]
-                    h = hashlib.sha256(chunk).digest()
-                    b64 = base64.b64encode(h).decode("utf-8")
-                    block_lines.append(f'    <Block Hash="{b64}"/>')
-            
-            block_map_lines.append(f'  <File Name="{rel_path}" Size="{size}">')
-            block_map_lines.extend(block_lines)
-            block_map_lines.append('  </File>')
-            
-    block_map_lines.append('</BlockMap>')
-    return files_to_pack, "\n".join(block_map_lines)
 
 def pack_msix():
     makeappx = find_makeappx()
+    if not makeappx:
+        print("ERROR: Windows SDK makeappx.exe not found! Partner Center requires genuine makeappx.exe packing.")
+        sys.exit(1)
+        
+    print(f"Using official Windows SDK makeappx: {makeappx}")
     for arch in ("x64", "x86"):
         layout_dir = f"cli_env_layout_{arch}"
         output_msix = f"CLIenv_{arch}.msix"
         if os.path.exists(output_msix):
             os.remove(output_msix)
             
-        success = False
-        if makeappx:
-            cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
-            print(f"Running Windows SDK makeappx: {' '.join(cmd)}")
-            res = subprocess.run(cmd)
-            if res.returncode == 0:
-                print(f"Successfully packed {output_msix} using Windows SDK makeappx.exe")
-                success = True
-            else:
-                print(f"Warning: makeappx returned exit code {res.returncode}, falling back to Python packer.")
-
-        if not success:
-            files_to_pack, block_map_xml = generate_blockmap(layout_dir)
-            print(f"Packing Partner Center compliant {output_msix} via Python fallback...")
-            with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
-                for file_path, rel_path, data in files_to_pack:
-                    zf.writestr(rel_path, data)
-                zf.writestr("AppxBlockMap.xml", block_map_xml)
-            print(f"Successfully packed {output_msix}")
+        cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
+        print(f"Running: {' '.join(cmd)}")
+        res = subprocess.run(cmd)
+        if res.returncode != 0:
+            print(f"Error: makeappx failed for {arch} with exit code {res.returncode}")
+            sys.exit(res.returncode)
+        print(f"Successfully packed {output_msix} via Windows SDK makeappx.exe")
 
     build_msix_bundle()
     build_bootbox_runner()
