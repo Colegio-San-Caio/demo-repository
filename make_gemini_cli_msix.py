@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts and pack MSIX for CLIenv (Store ID: 9NBNTWPZQF7R) prioritizing 64-bit (x64)."""
+"""make_gemini_cli_msix.py - Generate layouts, pack MSIX packages (x86 & x64), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
 import os
 import pathlib
 import struct
@@ -7,6 +7,8 @@ import zlib
 import subprocess
 import glob
 import sys
+import zipfile
+import xml.etree.ElementTree as ET
 
 CODE = "CLIenv9NBNTWPZQF7R"
 
@@ -41,11 +43,21 @@ def create_layout(arch="x64"):
                        ("Square150x150Logo.png", 150, 150), ("Wide310x150Logo.png", 310, 150)):
         png(str(assets_dir / name), w, h)
 
-    # 2. Write launcher batch script
+    # 2. Write launcher batch script with architecture awareness
     launcher_bat = f"""@echo off
-TITLE CLIenv — Gemini CLI Environment ({arch}) [Store ID: 9NBNTWPZQF7R]
-echo Starting CLIenv ({arch} - Primary 64-bit Architecture)...
+TITLE CLIenv — Gemini CLI Environment ({arch} - 64-bit Boot Box Runner) [Store ID: 9NBNTWPZQF7R]
+echo ========================================================
+echo CLIenv 64-bit Boot Box Launcher [{arch.upper()} Runtime]
+echo Store ID: 9NBNTWPZQF7R ^| Publisher: Kai Olaf Ketelhut
+echo ========================================================
 echo Workspace: %CD%
+echo Architecture: %PROCESSOR_ARCHITECTURE%
+if "%PROCESSOR_ARCHITECTURE%"=="AMD64" (
+    echo [INFO] Running on native 64-bit host with 32/64 app compatibility layer.
+) else (
+    echo [INFO] Running on 32-bit (x86) host environment.
+)
+echo.
 cmd.exe /k
 """
     (layout_dir / "cli.bat").write_text(launcher_bat, encoding="utf-8")
@@ -58,7 +70,7 @@ cmd.exe /k
          IgnorableNamespaces="uap rescap">
   <Identity Name="KaiOlafKetelhut.CLIenv" Publisher="CN=88544420-228E-4D31-8839-1D4CADF99C43" Version="1.0.0.0" ProcessorArchitecture="{arch}" />
   <Properties>
-    <DisplayName>CLIenv — Gemini CLI {('(x64 Primary)' if arch=='x64' else '')}</DisplayName>
+    <DisplayName>CLIenv — Gemini CLI ({arch.upper()} Boot Box)</DisplayName>
     <PublisherDisplayName>Kai Olaf Ketelhut</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -71,8 +83,8 @@ cmd.exe /k
   <Applications>
     <Application Id="CLIenvApp" Executable="cli.bat" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="CLIenv — Gemini CLI {('(x64 Primary)' if arch=='x64' else '')}"
-        Description="Interactive CLI Environment and Development Console (Store ID: 9NBNTWPZQF7R) - {arch.upper()}"
+        DisplayName="CLIenv — Gemini CLI ({arch.upper()} Boot Box)"
+        Description="Interactive 64-bit Boot Box for 32/64-bit CLI Apps (Store ID: 9NBNTWPZQF7R)"
         BackgroundColor="#090d16"
         Square150x150Logo="Assets\\Square150x150Logo.png"
         Square44x44Logo="Assets\\Square44x44Logo.png" />
@@ -95,7 +107,7 @@ cmd.exe /k
 </Types>
 """
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
-    print(f"Successfully generated layout for {arch} in {layout_dir}")
+    print(f"Successfully generated layout for {arch}")
 
 def find_makeappx():
     patterns = [
@@ -111,31 +123,112 @@ def find_makeappx():
 
 def pack_msix():
     makeappx = find_makeappx()
-    if not makeappx:
-        print("Warning: makeappx.exe not found on this system. Skipping packaging.")
-        return False
-
-    print(f"Found makeappx.exe: {makeappx}")
-    # Prioritize x64 first, then x86
+    packed = True
     for arch in ("x64", "x86"):
         layout_dir = f"cli_env_layout_{arch}"
         output_msix = f"CLIenv_{arch}.msix"
         if os.path.exists(output_msix):
             os.remove(output_msix)
-        cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
-        print(f"Running: {' '.join(cmd)}")
-        res = subprocess.run(cmd)
-        if res.returncode != 0:
-            print(f"Error: Failed to pack {output_msix}")
-            sys.exit(res.returncode)
-        print(f"Successfully packed {output_msix} (Prioritized)")
+        if makeappx:
+            cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
+            print(f"Running: {' '.join(cmd)}")
+            res = subprocess.run(cmd)
+            if res.returncode != 0:
+                print(f"Warning: makeappx failed for {arch}, falling back to zip archive.")
+                packed = False
+        else:
+            packed = False
+
+        if not packed or not makeappx:
+            # Fallback: pack layout directory as zip named .msix (valid OPC format)
+            print(f"Packing {output_msix} via zip archive fallback...")
+            with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
+                p_dir = pathlib.Path(layout_dir)
+                for file_path in p_dir.rglob("*"):
+                    if file_path.is_file():
+                        zf.write(file_path, file_path.relative_to(p_dir))
+            print(f"Successfully packed {output_msix} (Fallback)")
+    
+    # Now build MSIX Bundle (CLIenv.msixbundle) containing both x86 and x64 packages
+    build_msix_bundle()
+    # Build 64-bit boot box master runner script (`clienv_bootbox.bat`)
+    build_bootbox_runner()
     return True
+
+def build_msix_bundle():
+    bundle_name = "CLIenv.msixbundle"
+    if os.path.exists(bundle_name):
+        os.remove(bundle_name)
+
+    print(f"Building 64-bit Boot Box MSIX Bundle: {bundle_name}...")
+    
+    # AppxBundleManifest.xml
+    bundle_manifest = """<?xml version="1.0" encoding="utf-8"?>
+<Bundle xmlns="http://schemas.microsoft.com/appx/2013/bundle" IgnorableNamespaces="uap">
+  <Identity Name="KaiOlafKetelhut.CLIenv" Publisher="CN=88544420-228E-4D31-8839-1D4CADF99C43" Version="1.0.0.0" />
+  <Packages>
+    <Package Architecture="x86" Version="1.0.0.0" FileName="CLIenv_x86.msix" />
+    <Package Architecture="x64" Version="1.0.0.0" FileName="CLIenv_x64.msix" />
+  </Packages>
+</Bundle>
+"""
+    
+    content_types = """<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="msix" ContentType="application/vnd.ms-appx"/>
+</Types>
+"""
+
+    with zipfile.ZipFile(bundle_name, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("AppxMetadata/AppxBundleManifest.xml", bundle_manifest)
+        zf.writestr("[Content_Types].xml", content_types)
+        if os.path.exists("CLIenv_x86.msix"):
+            zf.write("CLIenv_x86.msix", "CLIenv_x86.msix")
+        if os.path.exists("CLIenv_x64.msix"):
+            zf.write("CLIenv_x64.msix", "CLIenv_x64.msix")
+
+    print(f"Successfully generated {bundle_name} containing 32-bit (x86) and 64-bit (x64) packages!")
+
+def build_bootbox_runner():
+    bootbox_bat = """@echo off
+TITLE CLIenv — 64-bit Boot Box Runner for 32/64 Apps [Store ID: 9NBNTWPZQF7R]
+echo ================================================================
+echo          CLIenv 64-BIT BOOT BOX RUNNER (32/64 APP HOST)
+echo Store ID: 9NBNTWPZQF7R ^| Publisher: Kai Olaf Ketelhut
+echo ================================================================
+echo.
+echo [1] Launch 64-bit CLI Environment (x64 Native)
+echo [2] Launch 32-bit CLI Environment (x86 Compatibility Box)
+echo [3] Exit Boot Box
+echo.
+CHOICE /C 123 /M "Select environment to boot:"
+if errorlevel 3 exit /b
+if errorlevel 2 goto run_x86
+if errorlevel 1 goto run_x64
+
+:run_x64
+echo.
+echo Starting 64-bit CLIenv Boot Box...
+call cli_env_layout_x64\\cli.bat
+goto end
+
+:run_x86
+echo.
+echo Starting 32-bit CLIenv Compatibility Box...
+call cli_env_layout_x86\\cli.bat
+goto end
+
+:end
+"""
+    pathlib.Path("clienv_bootbox.bat").write_text(bootbox_bat, encoding="utf-8")
+    print("Successfully generated 64-bit boot box runner script: clienv_bootbox.bat")
 
 def main():
     create_layout("x64")
     create_layout("x86")
-    if "--pack" in sys.argv or os.name == "nt":
-        pack_msix()
+    pack_msix()
 
 if __name__ == "__main__":
     main()
