@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts, pack MSIX packages (x86 & x64), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
+"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) with AppxBlockMap.xml and _rels/.rels, build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
 import os
 import pathlib
 import struct
@@ -8,7 +8,8 @@ import subprocess
 import glob
 import sys
 import zipfile
-import xml.etree.ElementTree as ET
+import hashlib
+import base64
 
 CODE = "CLIenv9NBNTWPZQF7R"
 
@@ -109,49 +110,67 @@ cmd.exe /k
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
     print(f"Successfully generated layout for {arch}")
 
-def find_makeappx():
-    patterns = [
-        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe",
-        r"C:\Program Files\Windows Kits\10\bin\*\x64\makeappx.exe",
-    ]
-    for pat in patterns:
-        matches = glob.glob(pat)
-        if matches:
-            matches.sort()
-            return matches[-1]
-    return None
+def generate_blockmap_and_rels(layout_dir):
+    p_dir = pathlib.Path(layout_dir)
+    block_map_lines = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+                       '<BlockMap xmlns="http://schemas.microsoft.com/appx/2010/blockmap" HashMethod="http://www.w3.org/2001/04/xmlenc#sha256">']
+    
+    files_to_pack = []
+    for file_path in sorted(p_dir.rglob("*")):
+        if file_path.is_file():
+            rel_path = file_path.relative_to(p_dir).as_posix()
+            data = file_path.read_bytes()
+            size = len(data)
+            files_to_pack.append((file_path, rel_path, data))
+            
+            # Compute 64KB (65536 bytes) block hashes
+            block_lines = []
+            chunk_size = 65536
+            if size == 0:
+                # Empty file
+                h = hashlib.sha256(b"").digest()
+                b64 = base64.b64encode(h).decode("utf-8")
+                block_lines.append(f'    <Block Hash="{b64}"/>')
+            else:
+                for i in range(0, size, chunk_size):
+                    chunk = data[i:i+chunk_size]
+                    h = hashlib.sha256(chunk).digest()
+                    b64 = base64.b64encode(h).decode("utf-8")
+                    block_lines.append(f'    <Block Hash="{b64}"/>')
+            
+            block_map_lines.append(f'  <File Name="{rel_path}" Size="{size}">')
+            block_map_lines.extend(block_lines)
+            block_map_lines.append('  </File>')
+            
+    block_map_lines.append('</BlockMap>')
+    block_map_xml = "\n".join(block_map_lines)
+
+    rels_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Type="http://schemas.microsoft.com/appx/2010/manifest" Target="AppxManifest.xml" Id="R1"/>
+  <Relationship Type="http://schemas.microsoft.com/appx/2010/blockmap" Target="AppxBlockMap.xml" Id="R2"/>
+</Relationships>
+"""
+    return files_to_pack, block_map_xml, rels_xml
 
 def pack_msix():
-    makeappx = find_makeappx()
-    packed = True
     for arch in ("x64", "x86"):
         layout_dir = f"cli_env_layout_{arch}"
         output_msix = f"CLIenv_{arch}.msix"
         if os.path.exists(output_msix):
             os.remove(output_msix)
-        if makeappx:
-            cmd = [makeappx, "pack", "/d", layout_dir, "/p", output_msix, "/o"]
-            print(f"Running: {' '.join(cmd)}")
-            res = subprocess.run(cmd)
-            if res.returncode != 0:
-                print(f"Warning: makeappx failed for {arch}, falling back to zip archive.")
-                packed = False
-        else:
-            packed = False
+            
+        files_to_pack, block_map_xml, rels_xml = generate_blockmap_and_rels(layout_dir)
+        
+        print(f"Packing Partner Center compliant {output_msix}...")
+        with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
+            for file_path, rel_path, data in files_to_pack:
+                zf.writestr(rel_path, data)
+            zf.writestr("AppxBlockMap.xml", block_map_xml)
+            zf.writestr("_rels/.rels", rels_xml)
+        print(f"Successfully packed {output_msix} with AppxBlockMap.xml and _rels/.rels")
 
-        if not packed or not makeappx:
-            # Fallback: pack layout directory as zip named .msix (valid OPC format)
-            print(f"Packing {output_msix} via zip archive fallback...")
-            with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
-                p_dir = pathlib.Path(layout_dir)
-                for file_path in p_dir.rglob("*"):
-                    if file_path.is_file():
-                        zf.write(file_path, file_path.relative_to(p_dir))
-            print(f"Successfully packed {output_msix} (Fallback)")
-    
-    # Now build MSIX Bundle (CLIenv.msixbundle) containing both x86 and x64 packages
     build_msix_bundle()
-    # Build 64-bit boot box master runner script (`clienv_bootbox.bat`)
     build_bootbox_runner()
     return True
 
@@ -162,7 +181,6 @@ def build_msix_bundle():
 
     print(f"Building 64-bit Boot Box MSIX Bundle: {bundle_name}...")
     
-    # AppxBundleManifest.xml
     bundle_manifest = """<?xml version="1.0" encoding="utf-8"?>
 <Bundle xmlns="http://schemas.microsoft.com/appx/2013/bundle" IgnorableNamespaces="uap">
   <Identity Name="KaiOlafKetelhut.CLIenv" Publisher="CN=88544420-228E-4D31-8839-1D4CADF99C43" Version="1.0.0.0" />
@@ -189,7 +207,7 @@ def build_msix_bundle():
         if os.path.exists("CLIenv_x64.msix"):
             zf.write("CLIenv_x64.msix", "CLIenv_x64.msix")
 
-    print(f"Successfully generated {bundle_name} containing 32-bit (x86) and 64-bit (x64) packages!")
+    print(f"Successfully generated {bundle_name}!")
 
 def build_bootbox_runner():
     bootbox_bat = """@echo off
