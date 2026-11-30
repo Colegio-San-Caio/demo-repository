@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) with AppxBlockMap.xml and _rels/.rels, build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
+"""make_gemini_cli_msix.py - Generate layouts, pack Partner Center-compliant MSIX packages (x86 & x64) with AppxBlockMap.xml (excluding root _rels/.rels to avoid 0x80080202), build MSIX Bundle (CLIenv.msixbundle), and 64-bit boot box runner for CLIenv (Store ID: 9NBNTWPZQF7R)."""
 import os
 import pathlib
 import struct
@@ -101,7 +101,6 @@ cmd.exe /k
     # 4. Write [Content_Types].xml
     content_types = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="bat" ContentType="text/plain"/>
@@ -110,7 +109,7 @@ cmd.exe /k
     (layout_dir / "[Content_Types].xml").write_text(content_types, encoding="utf-8")
     print(f"Successfully generated layout for {arch}")
 
-def generate_blockmap_and_rels(layout_dir):
+def generate_blockmap(layout_dir):
     p_dir = pathlib.Path(layout_dir)
     block_map_lines = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
                        '<BlockMap xmlns="http://schemas.microsoft.com/appx/2010/blockmap" HashMethod="http://www.w3.org/2001/04/xmlenc#sha256">']
@@ -123,11 +122,9 @@ def generate_blockmap_and_rels(layout_dir):
             size = len(data)
             files_to_pack.append((file_path, rel_path, data))
             
-            # Compute 64KB (65536 bytes) block hashes
             block_lines = []
             chunk_size = 65536
             if size == 0:
-                # Empty file
                 h = hashlib.sha256(b"").digest()
                 b64 = base64.b64encode(h).decode("utf-8")
                 block_lines.append(f'    <Block Hash="{b64}"/>')
@@ -143,15 +140,7 @@ def generate_blockmap_and_rels(layout_dir):
             block_map_lines.append('  </File>')
             
     block_map_lines.append('</BlockMap>')
-    block_map_xml = "\n".join(block_map_lines)
-
-    rels_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Type="http://schemas.microsoft.com/appx/2010/manifest" Target="AppxManifest.xml" Id="R1"/>
-  <Relationship Type="http://schemas.microsoft.com/appx/2010/blockmap" Target="AppxBlockMap.xml" Id="R2"/>
-</Relationships>
-"""
-    return files_to_pack, block_map_xml, rels_xml
+    return files_to_pack, "\n".join(block_map_lines)
 
 def pack_msix():
     for arch in ("x64", "x86"):
@@ -160,15 +149,14 @@ def pack_msix():
         if os.path.exists(output_msix):
             os.remove(output_msix)
             
-        files_to_pack, block_map_xml, rels_xml = generate_blockmap_and_rels(layout_dir)
+        files_to_pack, block_map_xml = generate_blockmap(layout_dir)
         
-        print(f"Packing Partner Center compliant {output_msix}...")
+        print(f"Packing Partner Center compliant {output_msix} (excluding root _rels)...")
         with zipfile.ZipFile(output_msix, "w", zipfile.ZIP_DEFLATED) as zf:
             for file_path, rel_path, data in files_to_pack:
                 zf.writestr(rel_path, data)
             zf.writestr("AppxBlockMap.xml", block_map_xml)
-            zf.writestr("_rels/.rels", rels_xml)
-        print(f"Successfully packed {output_msix} with AppxBlockMap.xml and _rels/.rels")
+        print(f"Successfully packed {output_msix} (Valid Appx Package format)")
 
     build_msix_bundle()
     build_bootbox_runner()
