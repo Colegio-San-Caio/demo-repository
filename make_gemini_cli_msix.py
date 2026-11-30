@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_gemini_cli_msix.py - Generate layouts, copy cmd.exe to cli.exe (satisfying .exe schema constraint), align DisplayName with reserved Store name for Store ID 9NBNTWPZQF7R, pack Partner Center-compliant MSIX packages using Windows SDK makeappx.exe, and build MSIX Bundle (CLIenv.msixbundle)."""
+"""make_gemini_cli_msix.py - Generate layouts, copy cmd.exe to cli.exe, set exact DisplayName 'CLIenv' for Store ID 9NBNTWPZQF7R, pack Partner Center-compliant MSIX packages using Windows SDK makeappx.exe, and build MSIX Bundle (CLIenv.msixbundle)."""
 import os
 import pathlib
 import struct
@@ -45,7 +45,7 @@ def create_layout(arch="x64"):
 
     # 2. Write launcher batch script with architecture awareness
     launcher_bat = f"""@echo off
-TITLE CLIenv — Gemini CLI Environment ({arch} - 64-bit Boot Box Runner) [Store ID: 9NBNTWPZQF7R]
+TITLE CLIenv — 64-bit Boot Box Launcher ({arch}) [Store ID: 9NBNTWPZQF7R]
 echo ========================================================
 echo CLIenv 64-bit Boot Box Launcher [{arch.upper()} Runtime]
 echo Store ID: 9NBNTWPZQF7R ^| Publisher: Kai Olaf Ketelhut
@@ -70,7 +70,7 @@ cmd.exe /k
     else:
         cli_exe_dest.write_bytes(b"MZ\x90\x00" + b"\x00" * 100)
 
-    # 3. Write AppxManifest.xml with exact reserved Store DisplayName matching Store ID 9NBNTWPZQF7R
+    # 3. Write AppxManifest.xml with exact reserved Store DisplayName 'CLIenv'
     manifest_content = f"""<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -78,7 +78,7 @@ cmd.exe /k
          IgnorableNamespaces="uap rescap">
   <Identity Name="KaiOlafKetelhut.CLIenv" Publisher="CN=88544420-228E-4D31-8839-1D4CADF99C43" Version="1.0.0.0" ProcessorArchitecture="{arch}" />
   <Properties>
-    <DisplayName>CLIenv — Gemini CLI</DisplayName>
+    <DisplayName>CLIenv</DisplayName>
     <PublisherDisplayName>Kai Olaf Ketelhut</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -91,7 +91,7 @@ cmd.exe /k
   <Applications>
     <Application Id="CLIenvApp" Executable="cli.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="CLIenv — Gemini CLI"
+        DisplayName="CLIenv"
         Description="Interactive 64-bit Boot Box for 32/64-bit CLI Apps ({arch.upper()}) (Store ID: 9NBNTWPZQF7R)"
         BackgroundColor="#090d16"
         Square150x150Logo="Assets\\Square150x150Logo.png"
